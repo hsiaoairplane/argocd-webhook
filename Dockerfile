@@ -1,5 +1,5 @@
 # Build the webhook binary in a full Go toolchain image
-FROM golang:1.26 AS builder
+FROM golang:1.27 AS builder
 
 # Set the working directory
 WORKDIR /app
