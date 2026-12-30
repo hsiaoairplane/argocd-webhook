@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"
 )
+
+// maxRequestBodyBytes caps the size of an incoming AdmissionReview body to guard
+// against memory exhaustion. An AdmissionReview carries both the old and the new
+// object, so the default is generous; it is configurable via the
+// --max-request-body-bytes flag.
+var maxRequestBodyBytes int64 = 16 << 20 // 16 MiB
 
 var (
 	// Create a histogram metric to track the duration of requests in seconds
@@ -56,8 +63,13 @@ func handleAdmissionReview(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	var admissionReviewReq admissionv1.AdmissionReview
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "failed to read request body", http.StatusInternalServerError)
 		return
 	}
@@ -228,12 +240,17 @@ func printDifferences(owner string, oldMap, newMap map[string]interface{}) {
 func main() {
 	port := flag.String("port", "8443", "Webhook server port")
 	logLevel := flag.String("log-level", "info", "Log level (debug, info, warn, error, fatal, panic)")
+	flag.Int64Var(&maxRequestBodyBytes, "max-request-body-bytes", maxRequestBodyBytes, "Maximum accepted request body size in bytes")
 	flag.Parse()
 
 	addr := fmt.Sprintf(":%s", *port)
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: http.DefaultServeMux,
+		Addr:              addr,
+		Handler:           http.DefaultServeMux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	level, err := log.ParseLevel(*logLevel)
