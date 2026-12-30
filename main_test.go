@@ -294,3 +294,17 @@ func TestHandleAdmissionReview_StatusReconciledAtChange(t *testing.T) {
 		t.Errorf("Expected response to be denied, but it was allowed")
 	}
 }
+
+func TestWebhookRejectsOversizedBody(t *testing.T) {
+	old := maxRequestBodyBytes
+	maxRequestBodyBytes = 16
+	defer func() { maxRequestBodyBytes = old }()
+
+	req := httptest.NewRequest(http.MethodPost, "/validate", bytes.NewReader(bytes.Repeat([]byte(" "), 17)))
+	w := httptest.NewRecorder()
+	handleAdmissionReview(w, req)
+
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusRequestEntityTooLarge)
+	}
+}
